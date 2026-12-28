@@ -4,6 +4,8 @@ import { ArrowDownToLine, ArrowRight, AudioLines, ChevronLeft, ChevronRight, Cir
 import { artwork, duration, providerLinks, trackArtist, trackTitle } from "./api";
 import { useCatalog } from "./useCatalog";
 import { useLibrary } from "./useLibrary";
+import OnlinePlayer from "./OnlinePlayer";
+import { parseMediaLink } from "./onlinePlayback";
 import "./styles.css";
 
 const sections = [
@@ -27,7 +29,7 @@ function Cover({ item, kind = "track", className = "" }) {
   </div>;
 }
 
-function Sidebar({ open, onClose, favorites }) {
+function Sidebar({ open, onClose, favorites, onOnline }) {
   const nav = items => items.map(({ to, label, icon: Icon }) =>
     <NavLink key={to} exact to={to} activeClassName="active" onClick={onClose}><Icon size={19}/><span>{label}</span>{label === "Liked tracks" && favorites > 0 && <small>{favorites}</small>}</NavLink>);
   return <>
@@ -36,15 +38,15 @@ function Sidebar({ open, onClose, favorites }) {
       <NavLink className="brand" to="/player/discover" onClick={onClose}><span className="brand-mark"><AudioLines size={26}/></span><span>Alby<span className="brand-accent">.</span><small>MUSIC</small></span></NavLink>
       <button className="mobile-close icon-button" onClick={onClose} aria-label="Close menu"><X size={22}/></button>
       <div className="nav-label">EXPLORE</div>
-      <nav className="nav-list">{nav(sections)}</nav>
+      <nav className="nav-list">{nav(sections)}<button className="nav-online" onClick={() => { onClose(); onOnline(); }}><Headphones size={19}/><span>Play online</span></button></nav>
       <div className="nav-label">YOUR LIBRARY</div>
       <nav className="nav-list">{nav(libraries)}</nav>
-      <div className="sidebar-bottom"><Headphones size={21}/><div><strong>Find your sound</strong><span>Powered by Deezer catalog</span></div></div>
+      <div className="sidebar-bottom"><Headphones size={21}/><div><strong>Find your sound</strong><span>Deezer catalog · provider players</span></div></div>
     </aside>
   </>;
 }
 
-function Header({ onMenu }) {
+function Header({ onMenu, onMedia }) {
   const history = useHistory();
   const location = useLocation();
   const [search, setSearch] = useState(new URLSearchParams(location.search).get("q") || "");
@@ -57,8 +59,8 @@ function Header({ onMenu }) {
       <button className="icon-button" onClick={() => history.goBack()} aria-label="Go back"><ChevronLeft size={22}/></button>
       <button className="icon-button" onClick={() => history.goForward()} aria-label="Go forward"><ChevronRight size={22}/></button>
     </div>
-    <form className="search-box" role="search" onSubmit={event => { event.preventDefault(); if (search.trim()) history.push(`/player/search?q=${encodeURIComponent(search.trim())}`); }}>
-      <Search size={19}/><input aria-label="Search music" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search songs, artists, albums…" maxLength={150}/><button aria-label="Submit search">Search</button>
+    <form className="search-box" role="search" onSubmit={event => { event.preventDefault(); if (/^(https?:|spotify:)/i.test(search.trim())) { onMedia(search); } else if (search.trim()) history.push(`/player/search?q=${encodeURIComponent(search.trim())}`); }}>
+      <Search size={19}/><input aria-label="Search music" value={search} onChange={e => setSearch(e.target.value)} placeholder="Search music or paste a share link…" maxLength={2048}/><button aria-label="Submit search">Search</button>
     </form>
     <NavLink className="library-shortcut" to="/player/local"><FolderOpen size={18}/><span>My library</span></NavLink>
   </header>;
@@ -137,12 +139,29 @@ function Detail({ kind, onSelect, library, selected }) {
   </Status>;
 }
 
-function SearchPage({ onSelect, library, selected }) {
+function SearchPage({ onSelect, library, selected, onMedia }) {
   const location = useLocation();
   const query = new URLSearchParams(location.search).get("q")?.trim() || "";
   const state = useCatalog(query ? "search" : null, { q: query });
   const tracks = state.data?.data || [];
-  return <><h1 className="page-heading">{query ? `Results for “${query}”` : "Search music"}</h1><Status state={state} empty={!tracks.length} emptyMessage={query ? "No matching tracks found." : "Enter a song, album or artist in the search box."}><TrackList tracks={tracks} onSelect={onSelect} library={library} selected={selected}/></Status></>;
+  const [videos, setVideos] = useState({ items: [], error: "", loading: false });
+  useEffect(() => {
+    if (!query || query.length > 150) return;
+    const controller = new AbortController();
+    setVideos({ items: [], error: "", loading: true });
+    fetch("/api/youtube?" + new URLSearchParams({q:query}), {signal:controller.signal}).then(async response => {
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || "YouTube search is unavailable.");
+      if (!controller.signal.aborted) setVideos({items:data.items, error:"", loading:false});
+    }).catch(error => {if (!controller.signal.aborted) setVideos({items:[],error:error.message,loading:false});});
+    return () => controller.abort();
+  }, [query]);
+  return <><h1 className="page-heading">{query ? `Results for “${query}”` : "Search music"}</h1>
+    {query && <section className="shelf"><div className="section-heading"><h2>Play music</h2><button className="button" onClick={() => onMedia("")}>Open Spotify or YouTube link</button></div>
+      {videos.loading ? <p role="status">Searching YouTube…</p> : videos.error ? <p className="online-note">{videos.error}</p> : <div className="search-video-grid">{videos.items.map(video => <button className="video-result" key={video.id} onClick={() => onMedia("https://youtu.be/" + video.id)}><div className="video-thumb">{video.thumbnail ? <img src={video.thumbnail} alt="" loading="lazy"/> : <Music2/>}</div><span><strong>{video.title}</strong><small>{video.channel} · YouTube</small></span><Play size={18}/></button>)}</div>}
+    </section>}
+    <section className="shelf"><h2 className="detail-title">Catalog matches</h2><Status state={state} empty={!tracks.length} emptyMessage={query ? "No matching tracks found." : "Enter a song, album or artist in the search box."}><TrackList tracks={tracks} onSelect={onSelect} library={library} selected={selected}/></Status></section></>;
+
 }
 
 function LibraryPage({ local, library, onSelect, selected }) {
@@ -152,7 +171,7 @@ function LibraryPage({ local, library, onSelect, selected }) {
     <Status empty={!tracks.length} emptyMessage={local ? "No local audio files added." : "Like a track to save it here."}><TrackList tracks={tracks} onSelect={onSelect} library={library} selected={selected}/></Status></>;
 }
 
-function Player({ selected, queue, select, library }) {
+function Player({ selected, queue, select, library, onOnline, onlineOpen }) {
   const audioRef = useRef(null);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
@@ -162,6 +181,7 @@ function Player({ selected, queue, select, library }) {
   const index = queue.findIndex(track => track.id === selected?.id);
   const local = Boolean(selected?.local);
   const links = providerLinks(selected);
+  useEffect(() => { if (onlineOpen) audioRef.current?.pause(); }, [onlineOpen]);
   const next = direction => { const track = queue[index + direction]; if (index >= 0 && track) select(track, queue); };
   useEffect(() => {
     setTime(0); setLength(0); setPlaying(false); setError("");
@@ -179,12 +199,12 @@ function Player({ selected, queue, select, library }) {
     <div className="player-track"><Cover item={selected}/><div className="player-track-text"><strong>{selected ? trackTitle(selected) : "Choose something to listen to"}</strong><small>{selected ? trackArtist(selected) : "Music discovery"}</small></div>{selected && !local && <button className={`icon-button like-button ${library.isFavorite(selected) ? "liked" : ""}`} aria-label="Toggle liked track" onClick={() => library.toggleFavorite(selected)}><Heart size={20} fill={library.isFavorite(selected) ? "currentColor" : "none"}/></button>}</div>
     <div className="player-center">
       <div className="player-controls"><button className="icon-button" disabled={index <= 0} onClick={() => next(-1)} aria-label="Previous track"><SkipBack size={20}/></button>
-      {local ? <button className="play-button" onClick={toggle} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause size={22} fill="currentColor"/> : <Play size={22} fill="currentColor"/>}</button> : selected ? <a className="listen-button" href={links.deezer} target="_blank" rel="noopener noreferrer"><Headphones size={18}/> Listen on Deezer <ExternalLink size={13}/></a> : <span className="player-hint">Select a track to listen</span>}
+      {local ? <button className="play-button" onClick={toggle} aria-label={playing ? "Pause" : "Play"}>{playing ? <Pause size={22} fill="currentColor"/> : <Play size={22} fill="currentColor"/>}</button> : selected ? <button className="listen-button" onClick={() => onOnline(selected)}><Play size={18}/> Play in app</button> : <button className="listen-button" onClick={() => onOnline()}><Headphones size={18}/> Play online</button>}
       <button className="icon-button" disabled={index < 0 || index >= queue.length - 1} onClick={() => next(1)} aria-label="Next track"><SkipForward size={20}/></button></div>
       {local && <div className="progress"><span>{duration(time)}</span><input aria-label="Seek" type="range" min="0" max={length || 1} step="0.1" value={time} onChange={e => { audioRef.current.currentTime = Number(e.target.value); setTime(Number(e.target.value)); }}/><span>{duration(length)}</span></div>}
       {error && <span className="player-error" role="status">{error}</span>}
     </div>
-    <div className="player-right">{local ? <><Volume2 size={19}/><input aria-label="Volume" type="range" min="0" max="1" step=".01" value={volume} onChange={e => setVolume(Number(e.target.value))}/></> : selected ? <a className="spotify-link" href={links.spotify} target="_blank" rel="noopener noreferrer">Find on Spotify <ExternalLink size={14}/></a> : <NavLink className="spotify-link" to="/player/local">Local audio <ArrowDownToLine size={16}/></NavLink>}</div>
+    <div className="player-right">{local ? <><Volume2 size={19}/><input aria-label="Volume" type="range" min="0" max="1" step=".01" value={volume} onChange={e => setVolume(Number(e.target.value))}/></> : selected ? <a className="spotify-link" href={links.deezer} target="_blank" rel="noopener noreferrer">Deezer <ExternalLink size={14}/></a> : <NavLink className="spotify-link" to="/player/local">Local audio <ArrowDownToLine size={16}/></NavLink>}</div>
     {local && <audio key={selected.id} ref={audioRef} src={selected.url} preload="metadata" onTimeUpdate={e => setTime(e.currentTarget.currentTime)} onLoadedMetadata={e => setLength(e.currentTarget.duration)} onPlay={() => { setPlaying(true); setError(""); }} onPause={() => setPlaying(false)} onEnded={() => { setPlaying(false); next(1); }} onError={() => setError("This file format could not be played.")}/>}
   </footer>;
 }
@@ -193,15 +213,18 @@ function Shell() {
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState(null);
   const [queue, setQueue] = useState([]);
+  const [online, setOnline] = useState(null);
+  function openOnline(track) { setOnline({ query: track ? trackTitle(track) + " " + trackArtist(track) : "" }); }
   const library = useLibrary();
   const location = useLocation();
   const main = useRef();
   useEffect(() => { main.current?.scrollTo(0, 0); setOpen(false); }, [location.pathname, location.search]);
-  function select(track, tracks) { setSelected(track); setQueue(tracks); }
-  const props = { onSelect: select, library, selected };
+  function select(track, tracks) { setSelected(track); setQueue(tracks); if (!track.local) openOnline(track); }
+  function openMedia(link) { try { setOnline({ query: link, media: parseMediaLink(link) }); } catch { setOnline({query:link}); } }
+  const props = { onSelect: select, library, selected, onMedia: openMedia };
   return <div className="app-shell">
-    <Sidebar open={open} onClose={() => setOpen(false)} favorites={library.favorites.length}/>
-    <div className="workspace"><Header onMenu={() => setOpen(true)}/><main className="content" ref={main}>
+    <Sidebar open={open} onClose={() => setOpen(false)} favorites={library.favorites.length} onOnline={openOnline}/>
+    <div className="workspace"><Header onMenu={() => setOpen(true)} onMedia={openMedia}/><main className="content" ref={main}>
       <Switch>
         <Route exact path="/player/discover"><Discover {...props}/></Route>
         <Route exact path="/player/search"><SearchPage {...props}/></Route>
@@ -212,7 +235,8 @@ function Shell() {
         <Redirect to="/player/discover"/>
       </Switch>
     </main></div>
-    <Player selected={selected} queue={queue} select={select} library={library}/>
+    <Player selected={selected} queue={queue} select={select} library={library} onOnline={openOnline} onlineOpen={Boolean(online)}/>
+    {online && <OnlinePlayer initialQuery={online.query} initialMedia={online.media} onClose={() => setOnline(null)}/>}
   </div>;
 }
 
