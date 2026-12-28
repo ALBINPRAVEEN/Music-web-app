@@ -1,15 +1,1 @@
-{
-  "short_name": "Astro Player",
-  "name": "A music streaming web-app built with ReactJs",
-  "icons": [
-    {
-      "src": "favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
-    }
-  ],
-  "start_url": ".",
-  "display": "standalone",
-  "theme_color": "#000000",
-  "background_color": "#ffffff"
-}
+{"short_name":"Alby","name":"Alby Music","icons":[{"src":"/favicon.ico","sizes":"64x64 32x32 24x24 16x16","type":"image/x-icon"}],"start_url":"/","display":"standalone","theme_color":"#0b101b","background_color":"#0b101b"}

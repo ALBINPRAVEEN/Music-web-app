@@ -1,0 +1,10 @@
+{
+  "framework": "vite",
+  "buildCommand": "npm test && npm run build",
+  "installCommand": "npm ci",
+  "outputDirectory": "dist",
+  "rewrites": [
+    { "source": "/player", "destination": "/index.html" },
+    { "source": "/player/:path*", "destination": "/index.html" }
+  ]
+}
