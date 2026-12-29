@@ -1,25 +1,19 @@
-import { useEffect, useRef, useState } from "react";
-
-export function useLibrary() {
-  const [favorites, setFavorites] = useState(() => {
-    try { const saved = JSON.parse(localStorage.getItem("alby-favorites-v1")); return Array.isArray(saved) ? saved : []; }
-    catch { return []; }
-  });
-  const [localTracks, setLocalTracks] = useState([]);
-  const urls = useRef([]);
-  useEffect(() => { try { localStorage.setItem("alby-favorites-v1", JSON.stringify(favorites)); } catch {} }, [favorites]);
-  useEffect(() => () => urls.current.forEach(URL.revokeObjectURL), []);
-  function toggleFavorite(track) {
-    if (!track || track.local) return;
-    setFavorites(items => items.some(item => item.id === track.id) ? items.filter(item => item.id !== track.id) : [...items, track]);
-  }
-  function addFiles(files) {
-    const tracks = Array.from(files).filter(file => file.type.startsWith("audio/") || /\.(mp3|wav|ogg|flac|aac|m4a|opus|webm)$/i.test(file.name)).map(file => {
-      const url = URL.createObjectURL(file);
-      urls.current.push(url);
-      return { id: crypto.randomUUID(), title: file.name.replace(/\.[^.]+$/, ""), artist: { name: "Local audio" }, url, local: true };
-    });
-    setLocalTracks(items => [...items, ...tracks]);
-  }
-  return { favorites, toggleFavorite, localTracks, addFiles, isFavorite: track => favorites.some(item => item.id === track?.id) };
+import {useEffect,useState} from "react";
+const KEY="alby-audius-session-v1";
+function initial(){
+  try{
+    const saved=JSON.parse(sessionStorage.getItem(KEY)||"{}");
+    return {favorites:Array.isArray(saved.favorites)?saved.favorites.filter(x=>x?.provider==="audius"&&x.playable):[],lists:Array.isArray(saved.lists)?saved.lists.filter(x=>typeof x?.name==="string"&&Array.isArray(x.tracks)):[]};
+  }catch{return {favorites:[],lists:[]};}
+}
+export function useLibrary(){
+  const [state,setState]=useState(initial);
+  // Provider metadata is only cached within the browser's current tab session.
+  useEffect(()=>{try{sessionStorage.setItem(KEY,JSON.stringify(state));}catch{}},[state]);
+  const toggle=track=>setState(s=>({...s,favorites:s.favorites.some(x=>x.id===track.id)?s.favorites.filter(x=>x.id!==track.id):[...s.favorites,track]}));
+  const create=name=>{const clean=name.trim().slice(0,70);if(!clean)return;setState(s=>({...s,lists:[...s.lists,{id:crypto.randomUUID(),name:clean,tracks:[]}]}));};
+  const add=(id,track)=>setState(s=>({...s,lists:s.lists.map(list=>list.id===id&&!list.tracks.some(t=>t.id===track.id)?{...list,tracks:[...list.tracks,track]}:list)}));
+  const remove=(id,trackId)=>setState(s=>({...s,lists:s.lists.map(list=>list.id===id?{...list,tracks:list.tracks.filter(t=>t.id!==trackId)}:list)}));
+  const deleteList=id=>setState(s=>({...s,lists:s.lists.filter(l=>l.id!==id)}));
+  return {...state,toggle,create,add,remove,deleteList,liked:track=>state.favorites.some(x=>x.id===track?.id)};
 }
